@@ -28,3 +28,5 @@ PyWhatKit_DB.txt
 src/logs/system.log
 config/webhooks.json
 .env
+config/camera_config.yaml
+config/rules_config.yaml
