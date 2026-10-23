@@ -1,0 +1,6 @@
+.env
+venv1/
+.git/
+config/novisentra.db
+src/snapshots/
+__pycache__/

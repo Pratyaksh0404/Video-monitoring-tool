@@ -1,0 +1,32 @@
+# ==============================================================================
+# docker-compose.yml — NoviSentra central server
+# ==============================================================================
+# Postgres is assumed to be a separate, already-running instance (per the
+# Hetzner setup walkthrough) — not included here as a service, since
+# production data shouldn't live inside a container that gets rebuilt on
+# every deploy. Point DATABASE_URL in .env at wherever Postgres actually
+# lives (same server, different server, doesn't matter to this file).
+# ==============================================================================
+
+services:
+  novisentra:
+    build: .
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    volumes:
+      # Persist across container rebuilds — without these, every deploy
+      # would re-trigger face re-encoding and re-download of model
+      # weights, exactly the multi-minute startup problem already solved
+      # once for local dev.
+      - model_cache:/app/model_cache
+      - enrolled_faces:/app/src/data/enrolled_faces
+      - snapshots:/app/src/snapshots
+      - ./config:/app/config
+    restart: unless-stopped
+
+volumes:
+  model_cache:
+  enrolled_faces:
+  snapshots:

@@ -1,3 +1,5 @@
+from env_loader import load_env
+load_env()
 import sys
 import os
 import warnings
@@ -507,20 +509,49 @@ def api_upload():
     if not f.filename or not allowed_file(f.filename):
         return jsonify({"error": "Invalid file"}), 400
 
+    filename   = secure_filename(f.filename)
+    filepath   = os.path.join(app.config["UPLOAD_FOLDER"], filename)
+    file_bytes = f.read()
+    with open(filepath, "wb") as out:
+        out.write(file_bytes)
+
+    # ── Multi-camera mode ────────────────────────────────────────────────
+    # Bug fixed 2026-08: this used to check the LEGACY global `streamer`
+    # object's fps for readiness. In multi-camera mode that object is
+    # never touched by anything — each camera has its own CameraStreamer
+    # — so fps stayed "—" forever and every upload returned 503
+    # indefinitely, regardless of how long the system had been running.
+    # It also routed a successful upload through the legacy single-camera
+    # main_web.start(), which created a pipeline invisible to the
+    # multi-camera dashboard instead of replacing a real camera's feed.
+    if _cam_manager.is_multi_camera:
+        target_cam_id = request.form.get("camera") or _cam_manager.default_camera
+        cam = _cam_manager.get_camera(target_cam_id)
+        if cam is None:
+            return jsonify({
+                "error": f"Camera '{target_cam_id}' not found. "
+                         f"Pass a valid 'camera' field, or check "
+                         f"default_camera in camera_config.yaml."
+            }), 404
+
+        threading.Thread(
+            target=cam.restart_with_source,
+            args=(filepath, filename),
+            kwargs={"loop": True},
+            daemon=True,
+        ).start()
+        return jsonify({"ok": True, "file": filename, "camera": target_cam_id})
+
+    # ── Legacy single-camera mode (unchanged) ───────────────────────────
     stats = streamer.stats
     if not stats.get("fps") or stats.get("fps") == "—":
         return jsonify({"error": "Camera not ready yet. Please wait a few seconds and try again."}), 503
 
-    filename = secure_filename(f.filename)
-    filepath = os.path.join(app.config["UPLOAD_FOLDER"], filename)
-    file_bytes = f.read()
-
-    def save_and_start():
-        with open(filepath, "wb") as out:
-            out.write(file_bytes)
-        main_web.start(source=filepath, source_label=filename)
-
-    threading.Thread(target=save_and_start, daemon=True).start()
+    threading.Thread(
+        target=main_web.start,
+        kwargs={"source": filepath, "source_label": filename},
+        daemon=True,
+    ).start()
     return jsonify({"ok": True, "file": filename})
 
 

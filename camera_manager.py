@@ -214,6 +214,31 @@ class CameraInstance:
                 return True
         return False
 
+    def restart_with_source(self, new_source, new_label: str = None, loop: bool = True):
+        """
+        Stop this camera's current pipeline and restart it against a new
+        source — used by /api/upload so an uploaded video actually
+        replaces THIS camera's feed in the multi-camera dashboard,
+        instead of the old behavior of spinning up a completely separate,
+        invisible pipeline via the legacy single-camera main_web.start().
+
+        Runs synchronously (stop() blocks until the old thread joins, then
+        start() blocks until the new one is launched) — callers that don't
+        want to block the request thread should call this inside their own
+        background thread, same pattern already used elsewhere for
+        long-running camera operations.
+        """
+        if self.is_alive():
+            self.stop()
+        self.source = new_source
+        self.loop = loop
+        if new_label:
+            self.name = new_label
+            self.streamer.name = new_label
+            self.streamer.set_source("file", new_label)
+        self.enabled = True
+        self.start()
+
     def _run_pipeline(self):
         """Runs the main_web pipeline for this camera."""
         import main_web

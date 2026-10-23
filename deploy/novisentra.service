@@ -1,0 +1,36 @@
+# ==============================================================================
+# deploy/novisentra.service
+# ==============================================================================
+# Alternative to Docker — runs NoviSentra directly on the Hetzner VM as a
+# proper background service: starts on boot, restarts automatically if it
+# crashes, logs to the system journal instead of a terminal you have to
+# keep open. This is what makes "repeatable, anyone could perform it"
+# actually true for the central server, the same way env_loader.py made
+# config loading repeatable.
+#
+# Install:
+#   sudo cp deploy/novisentra.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable novisentra
+#   sudo systemctl start novisentra
+#
+# Check status / logs:
+#   sudo systemctl status novisentra
+#   sudo journalctl -u novisentra -f
+# ==============================================================================
+
+[Unit]
+Description=NoviSentra AI Surveillance Platform
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=novisentra
+WorkingDirectory=/opt/novisentra
+Environment="PATH=/opt/novisentra/venv/bin"
+ExecStart=/opt/novisentra/venv/bin/gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 8 --timeout 120 flask_app:app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

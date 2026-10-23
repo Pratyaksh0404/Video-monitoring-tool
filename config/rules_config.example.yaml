@@ -1,14 +1,3 @@
-# ═══════════════════════════════════════════════════════════════════════════
-# NoviSentra — rules_config.yaml
-# Single global baseline. Scenario-specific behavior (bank/retail/warehouse/
-# restaurant) comes from novisentra/profiles/ overriding a small subset of
-# these values at runtime per-camera — this file does NOT need duplicating
-# per scenario. See camera_config.yaml for which camera runs which profile.
-# ═══════════════════════════════════════════════════════════════════════════
-
-# Fallback profile for single-camera / not-yet-assigned deployments.
-# Multi-camera deployments set this per-camera in camera_config.yaml instead —
-# this value only matters when a camera's config doesn't specify one.
 active_profile: guard_monitoring   # guard_monitoring | bank_security | retail_analytics
                                     # | warehouse_ops | restaurant_billing
 
@@ -62,7 +51,7 @@ behavior:
   confirm_ratios:
     SMOKING: 0.85
     SLEEPING: 0.95           # very strict — needs 9 of 10 readings consistently
-    PHONE_USE: 0.6
+    PHONE_USE: 0.4
     IDLE: 0.60
     DISTRACTED_OTHER: 0.55
   idle_use_clip: false
@@ -112,10 +101,10 @@ email:
   # Kept only for local/dev testing — do NOT use in production.
   smtp_server: smtp.gmail.com
   smtp_port: 587
-  sender: ""               # sender's email id (smtp fallback only)
-  password: ""             # Gmail App Password (smtp fallback only)
+  sender: "sender@example.com"               # sender's email id (smtp fallback only)
+  password: "your_gmail_app_password"             # Gmail App Password (smtp fallback only)
 
-  recipients: []            # receiver's email id(s)
+  recipients: [receiver@example.com]            # receiver's email id(s)
   alert_types:
   - Weapon Detected
   - Unattended Weapon Detected
@@ -138,12 +127,12 @@ email:
 whatsapp:
   enabled: false
   transport: twilio         # "twilio" (production) | "chrome" (dev/local only) | "stub"
-  recipient_number: ""      # Recipient number in E.164 format: "+919876543210"
+  recipient_number: "receipient_number"      # Recipient number in E.164 format: "+919876543210"
                             # (quotes required — unquoted numbers break YAML)
 
   twilio:
-    from_number: "whatsapp:+14155238886"    # your Twilio WhatsApp sender
-    content_sid: ""          # approved template SID, starts with "HX..."
+    from_number: "twilio_whatsapp_number"    # your Twilio WhatsApp sender
+    content_sid: "YOUR SID"          # approved template SID, starts with "HX..."
     # Account credentials come from env vars, never store them here:
     #   export TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
     #   export TWILIO_AUTH_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -166,18 +155,17 @@ whatsapp:
   - Guard Missing
   - Guard Smoking
   - Camera Tamper
-
 telegram:
   enabled: true
   alert_types:
-    - Weapon Detected
-    - Unattended Weapon Detected
-    - Fire Detected
-    - Fight / Violence Detected
-    - Guard Under Attack
-    - Guard Sleeping
-    - Guard Missing
-    - Camera Tamper
+  - Weapon Detected
+  - Unattended Weapon Detected
+  - Fire Detected
+  - Fight / Violence Detected
+  - Guard Under Attack
+  - Guard Sleeping
+  - Guard Missing
+  - Camera Tamper
 
 pipeline:
   max_width: 640

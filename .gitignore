@@ -30,3 +30,4 @@ config/webhooks.json
 .env
 config/camera_config.yaml
 config/rules_config.yaml
+config/novisentra.db

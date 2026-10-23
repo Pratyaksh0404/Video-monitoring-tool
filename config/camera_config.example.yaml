@@ -58,19 +58,19 @@ cameras:
 
   cam_3:
     name: "cam3"
-    source: "rtsp://Ip_address:554/user=username&password=password&channel=1&stream=0.sdp"
+    source: "rtsp://ip_address:554/user=username&password=&channel=1&stream=0.sdp"
     enabled: true
     profile: guard_monitoring
 
   cam_4:
     name: "cam4"
-    source: "rtsp://Ip_address:554/user=username&password=password&channel=2&stream=0.sdp"
+    source: "rtsp://ip_address:554/user=username&password=&channel=2&stream=0.sdp"
     enabled: true
     profile: guard_monitoring
 
   cam_5:
     name: "cam5"
-    source: "rtsp://Ip_address:554/user=username&password=password&channel=3&stream=0.sdp"
+    source: "rtsp://ip_address:554/user=username&password=&channel=3&stream=0.sdp"
     enabled: true
     profile: guard_monitoring
 
