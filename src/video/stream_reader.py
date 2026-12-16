@@ -76,6 +76,9 @@ class VideoStreamReader:
 
     OPEN_TIMEOUT_SEC             = 8.0
     MAX_CONSECUTIVE_READ_ERRORS  = 10   # webcam: give up and stop after this many
+    WEBCAM_FAILED_READS_BEFORE_REOPEN = 10   # ~1s of empty reads -> release & reopen the device
+    WEBCAM_MAX_REOPEN_ATTEMPTS        = 20   # then give up and let camera_manager retry
+    WEBCAM_REOPEN_DELAY_SEC           = 0.5
     RTSP_RECONNECT_DELAY_SEC     = 2.0
     RTSP_MAX_RECONNECT_ATTEMPTS  = 30   # ~1 min of retrying a dropped DVR channel
                                          # before handing off to camera_manager's
@@ -88,22 +91,19 @@ class VideoStreamReader:
 
         self.cap = self._open_with_timeout(source, self.OPEN_TIMEOUT_SEC)
 
-        if not self.is_file:
-            # Applies to both webcam AND rtsp — neither should buffer
-            # stale frames; always serve the latest.
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH,  640)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        if self.is_rtsp:
+            # RTSP only: keep the buffer tiny so we always serve the latest
+            # frame, and make a stalled DVR surface as a read failure. These
+            # properties are FFMPEG-backend features. Applying them (or a
+            # forced resolution) to a DirectShow webcam handle can leave it
+            # returning ret=False forever on some drivers/OpenCV builds, so
+            # they are deliberately NOT set for webcams.
             self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-
-        # Best-effort — only honored by backends that support it (mainly
-        # FFMPEG, which is what handles RTSP — this is the main thing
-        # that makes a genuinely stalled DVR connection surface as a
-        # read failure instead of hanging cap.read() indefinitely).
-        try:
-            self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 8000)
-            self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
-        except Exception:
-            pass
+            try:
+                self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 8000)
+                self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+            except Exception:
+                pass
 
         if not self.cap.isOpened():
             raise RuntimeError(f"Unable to open video source: {self.source}")
@@ -122,6 +122,7 @@ class VideoStreamReader:
             if self.is_rtsp:
                 print(f"[VideoStreamReader] RTSP/DVR stream connected: {self._redact(source)}")
 
+        self._webcam_reopen_count = 0
         self._frame   = None
         self._lock    = threading.Lock()
         self._stopped = False
@@ -143,7 +144,7 @@ class VideoStreamReader:
         creds, _, host = rest.partition("@")
         return f"{scheme}***:***@{host}" if creds else url
 
-    def _open_with_timeout(self, source, timeout_sec):
+    def _open_with_timeout(self, source, timeout_sec, backend=None):
         """
         Opens cv2.VideoCapture on a background thread and waits up to
         timeout_sec for it to finish, instead of letting a hang block
@@ -156,7 +157,7 @@ class VideoStreamReader:
                 if isinstance(source, int) and platform.system() == "Windows":
                     # CAP_DSHOW avoids the MSMF concurrent-open hang that
                     # causes the dual-USB-camera stop-after-startup bug.
-                    cap = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+                    cap = cv2.VideoCapture(source, backend if backend is not None else cv2.CAP_DSHOW)
                 else:
                     # RTSP URLs and local files both go through here —
                     # OpenCV picks FFMPEG for URL strings automatically.
@@ -217,9 +218,39 @@ class VideoStreamReader:
             pass
         return False
 
+    def _attempt_webcam_reopen(self) -> bool:
+        """
+        Releases and re-opens the SAME webcam index in place. Laptop/USB
+        webcams routinely return a few empty frames while warming up, or
+        briefly while another app/driver releases the device; the old code
+        treated the very first empty read as end-of-stream and killed the
+        camera permanently (log: "ret=False ... stream ended, stopping").
+        """
+        try:
+            self.cap.release()
+        except Exception:
+            pass
+        time.sleep(self.WEBCAM_REOPEN_DELAY_SEC)
+        # Cycle backends on successive attempts: DirectShow, then Media
+        # Foundation, then OpenCV's default. A driver that only works with
+        # one of them recovers without any user action.
+        backends = [cv2.CAP_DSHOW, getattr(cv2, "CAP_MSMF", cv2.CAP_ANY), cv2.CAP_ANY]
+        backend = backends[self._webcam_reopen_count % len(backends)]
+        self._webcam_reopen_count += 1
+        try:
+            new_cap = self._open_with_timeout(self.source, 5.0, backend=backend)
+            if new_cap.isOpened():
+                self.cap = new_cap
+                return True
+            new_cap.release()
+        except Exception as e:
+            print(f"[VideoStreamReader] \u26a0 webcam reopen failed: {e}")
+        return False
+
     def _capture_loop(self):
         consecutive_errors = 0
         rtsp_reconnect_attempts = 0
+        webcam_reopen_attempts = 0
         while not self._stopped:
             t_start = time.time()
 
@@ -276,15 +307,31 @@ class VideoStreamReader:
                     continue
 
                 else:
-                    # Webcam
+                    # Webcam — tolerate warm-up / transient empty reads,
+                    # then reopen the device, and only then give up.
                     consecutive_errors += 1
-                    print(f"[VideoStreamReader] \u2717 cap.read() returned ret=False "
-                          f"(source={self.source}) \u2014 stream ended, stopping.")
-                    self._stopped = True
-                    break
+                    if consecutive_errors < self.WEBCAM_FAILED_READS_BEFORE_REOPEN:
+                        time.sleep(0.1)
+                        continue
+                    webcam_reopen_attempts += 1
+                    if webcam_reopen_attempts > self.WEBCAM_MAX_REOPEN_ATTEMPTS:
+                        print(f"[VideoStreamReader] \u2717 webcam (source={self.source}) "
+                              f"gave no frames after {webcam_reopen_attempts - 1} reopen "
+                              f"attempts \u2014 stopping stream. Close other apps using "
+                              f"the camera and check Windows camera privacy settings.")
+                        self._stopped = True
+                        break
+                    print(f"[VideoStreamReader] \u26a0 webcam (source={self.source}) "
+                          f"returned no frames \u2014 reopening (attempt "
+                          f"{webcam_reopen_attempts}/{self.WEBCAM_MAX_REOPEN_ATTEMPTS})...")
+                    if self._attempt_webcam_reopen():
+                        print(f"[VideoStreamReader] \u2713 webcam (source={self.source}) reopened.")
+                    consecutive_errors = 0
+                    continue
 
             consecutive_errors = 0
             rtsp_reconnect_attempts = 0
+            webcam_reopen_attempts = 0
             with self._lock:
                 self._frame = frame
 

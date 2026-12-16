@@ -140,6 +140,9 @@ class CameraInstance:
     Represents one camera and its pipeline thread.
     """
 
+    LIVE_RETRY_DELAY_SEC = 5.0
+    LIVE_MAX_RETRIES     = 120      # ~10 minutes of retrying a lost webcam/DVR channel
+
     def __init__(self, cam_id, config):
         self.cam_id     = cam_id
         self.name       = config.get("name", cam_id)
@@ -261,6 +264,7 @@ class CameraInstance:
         anomaly_det     = AnomalyDetector()
 
         source_label = self.name
+        live_retries = 0
 
         while not self._stop_event.is_set():
             # Re-assert context at the top of every loop — picks up any
@@ -269,6 +273,7 @@ class CameraInstance:
                                has_named_zones=bool(self.zones))
             set_profile_context(self.profile_id)
 
+            _run_started = time.time()
             main_web.run(
                 source=self.source,
                 source_label=source_label,
@@ -282,8 +287,28 @@ class CameraInstance:
             )
             if self._stop_event.is_set():
                 break
+            if time.time() - _run_started > 60:
+                live_retries = 0   # it ran fine for a while; this is a fresh drop
 
-            if isinstance(self.source, str) and self.loop:
+            is_live = isinstance(self.source, int) or (
+                isinstance(self.source, str) and self.source.lower().startswith(
+                    ("rtsp://", "rtsps://", "http://", "https://")))
+
+            if is_live:
+                # Live source (USB webcam index or RTSP/DVR URL) dropped or
+                # failed to open. Retry the whole pipeline instead of
+                # leaving the camera dead until someone restarts the app.
+                live_retries += 1
+                if live_retries > self.LIVE_MAX_RETRIES:
+                    print(f"[CameraManager] {self.cam_id} — gave up after "
+                          f"{live_retries - 1} retries.")
+                    break
+                print(f"[CameraManager] {self.cam_id} — live source lost, retrying "
+                      f"in {self.LIVE_RETRY_DELAY_SEC:.0f}s "
+                      f"(attempt {live_retries}/{self.LIVE_MAX_RETRIES}).")
+                if self._stop_event.wait(self.LIVE_RETRY_DELAY_SEC):
+                    break
+            elif isinstance(self.source, str) and self.loop:
                 print(f"[CameraManager] {self.cam_id} — looping video: {self.source}")
                 time.sleep(1)
             else:
